@@ -736,16 +736,18 @@ kedua field status tersebut setelah pemeriksaan ke Midtrans.
 Seeder idempotent membuat:
 
 ```text
-Admin  : admin@padel.space / password
-Pemain : player@padel.space / password
+Admin  : admin@padel.space / AdminTest123!
+Pemain : player@padel.space / PlayerTest123!
 ```
 
 Seeder juga membuat tiga record lapangan demo. Data fixture tersebut hanya
 untuk development; seeder melewati pembuatan data demo pada environment
 production. Kredensial di atas hanya untuk development dan harus diganti atau
-dihapus sebelum deployment. Password `password` pada akun fixture dibuat
-langsung oleh seeder untuk development; pendaftaran akun baru memiliki aturan
-password yang berbeda.
+dihapus sebelum deployment. Akun admin dan pemain yang dibuat seeder langsung
+ditandai terverifikasi agar dapat dipakai untuk testing tanpa mengirim email
+verifikasi. Akun pemain biasa yang dibuat lewat registrasi tetap wajib
+memverifikasi email. Pembuatan admin production tetap menggunakan
+`php artisan app:create-admin`, bukan akun fixture.
 
 ## 16. Testing dan verifikasi
 
@@ -759,6 +761,7 @@ Pengujian feature yang tersedia mencakup:
 - Autentikasi dan redirect role.
 - Pembatasan akses admin dan pemain.
 - Detail relasi reservasi, lapangan, pengguna, dan pembayaran.
+- Seeder akun admin/pemain development dengan email terverifikasi untuk testing.
 - Perhitungan harga backend.
 - Availability dan overlap.
 - Booking lintas tengah malam.
