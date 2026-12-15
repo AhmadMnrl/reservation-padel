@@ -2,15 +2,17 @@
 
 namespace App\Services\Booking;
 
+use App\Mail\ReservationStatusMail;
 use App\Models\Pembayaran;
 use App\Models\Reservasi;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
 
 class ExpirePendingReservation
 {
     public function expireIfDue(int $reservationId): bool
     {
-        return DB::transaction(function () use ($reservationId): bool {
+        $reservation = DB::transaction(function () use ($reservationId): ?Reservasi {
             $reservation = Reservasi::query()
                 ->whereKey($reservationId)
                 ->lockForUpdate()
@@ -22,7 +24,7 @@ class ExpirePendingReservation
                 || ! $reservation->expires_at
                 || $reservation->expires_at->isFuture()
             ) {
-                return false;
+                return null;
             }
 
             $payment = Pembayaran::query()
@@ -31,14 +33,23 @@ class ExpirePendingReservation
                 ->firstOrFail();
 
             if ($payment->status !== 'pending') {
-                return false;
+                return null;
             }
 
             $payment->update(['status' => 'expired']);
             $reservation->update(['status' => 'expired']);
 
-            return true;
+            return $reservation->fresh(['user', 'lapangan', 'pembayaran']);
         });
+
+        if (! $reservation) {
+            return false;
+        }
+
+        Mail::to($reservation->user)
+            ->queue(new ReservationStatusMail($reservation, 'expired'));
+
+        return true;
     }
 
     public function expireDue(): void

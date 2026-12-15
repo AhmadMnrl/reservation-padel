@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Mail\PaymentSuccessMail;
+use App\Mail\ReservationStatusMail;
 use App\Models\Lapangan;
 use App\Models\Reservasi;
 use App\Models\User;
@@ -74,7 +76,68 @@ class PaymentWebhookTest extends TestCase
 
         $this->assertDatabaseHas('reservasi', ['id' => $reservation->id, 'status' => 'expired']);
         $this->assertDatabaseHas('pembayaran', ['reservasi_id' => $reservation->id, 'status' => 'paid']);
-        Mail::assertNothingQueued();
+        Mail::assertQueued(ReservationStatusMail::class, fn (ReservationStatusMail $mail): bool => $mail->status === 'expired');
+        Mail::assertNotQueued(PaymentSuccessMail::class);
+    }
+
+    public function test_midtrans_expiration_queues_one_reservation_expired_email(): void
+    {
+        Mail::fake();
+        config(['services.midtrans.server_key' => 'sandbox-key']);
+        $user = User::factory()->create();
+        $court = Lapangan::create(['nama' => 'Expired Webhook Court', 'harga_per_jam' => 150000, 'status' => 'aktif']);
+        $reservation = Reservasi::create([
+            'user_id' => $user->id, 'lapangan_id' => $court->id, 'tanggal' => now()->addDay(),
+            'jam_mulai' => '10:00', 'jam_selesai' => '11:00', 'total_harga' => 150000,
+            'status' => 'pending_payment', 'expires_at' => now()->addMinutes(15),
+        ]);
+        $reservation->pembayaran()->create(['amount' => 150000, 'status' => 'pending']);
+        $payload = [
+            'order_id' => $reservation->id . '-expired',
+            'status_code' => '200',
+            'gross_amount' => '150000.00',
+            'transaction_status' => 'expire',
+            'transaction_id' => 'midtrans-expired',
+        ];
+        $payload['signature_key'] = hash('sha512', $payload['order_id'] . $payload['status_code'] . $payload['gross_amount'] . 'sandbox-key');
+
+        $this->postJson('/midtrans/notification', $payload)->assertOk();
+        $this->postJson('/midtrans/notification', $payload)->assertOk();
+
+        $this->assertDatabaseHas('reservasi', ['id' => $reservation->id, 'status' => 'expired']);
+        Mail::assertQueued(ReservationStatusMail::class, fn (ReservationStatusMail $mail): bool => $mail->status === 'expired');
+        Mail::assertQueuedCount(1);
+    }
+
+    public function test_late_settlement_after_expiration_queues_one_reconciliation_email(): void
+    {
+        Mail::fake();
+        config(['services.midtrans.server_key' => 'sandbox-key']);
+        $user = User::factory()->create();
+        $court = Lapangan::create(['nama' => 'Late Payment Court', 'harga_per_jam' => 150000, 'status' => 'aktif']);
+        $reservation = Reservasi::create([
+            'user_id' => $user->id, 'lapangan_id' => $court->id, 'tanggal' => now()->addDay(),
+            'jam_mulai' => '10:00', 'jam_selesai' => '11:00', 'total_harga' => 150000,
+            'status' => 'expired', 'expires_at' => now()->subMinute(),
+        ]);
+        $reservation->pembayaran()->create(['amount' => 150000, 'status' => 'expired']);
+        $payload = [
+            'order_id' => $reservation->id . '-late-expired',
+            'status_code' => '200',
+            'gross_amount' => '150000.00',
+            'transaction_status' => 'settlement',
+            'transaction_id' => 'midtrans-late-expired',
+            'payment_type' => 'qris',
+        ];
+        $payload['signature_key'] = hash('sha512', $payload['order_id'] . $payload['status_code'] . $payload['gross_amount'] . 'sandbox-key');
+
+        $this->postJson('/midtrans/notification', $payload)->assertOk();
+        $this->postJson('/midtrans/notification', $payload)->assertOk();
+
+        $this->assertDatabaseHas('reservasi', ['id' => $reservation->id, 'status' => 'expired']);
+        $this->assertDatabaseHas('pembayaran', ['reservasi_id' => $reservation->id, 'status' => 'paid']);
+        Mail::assertQueued(ReservationStatusMail::class, fn (ReservationStatusMail $mail): bool => $mail->status === 'expired');
+        Mail::assertQueuedCount(1);
     }
 
     public function test_webhook_does_not_require_csrf_token(): void

@@ -3,6 +3,7 @@
 namespace App\Services\Payment;
 
 use App\Mail\PaymentSuccessMail;
+use App\Mail\ReservationStatusMail;
 use App\Models\Pembayaran;
 use App\Models\Reservasi;
 use Illuminate\Support\Facades\DB;
@@ -13,7 +14,9 @@ class PaymentStatusUpdater
 {
     public function apply(Reservasi $reservasi, array $transaction): void
     {
-        DB::transaction(function () use ($reservasi, $transaction): void {
+        $expiredReservation = null;
+
+        DB::transaction(function () use ($reservasi, $transaction, &$expiredReservation): void {
             $lockedReservation = Reservasi::query()
                 ->with(['user', 'lapangan'])
                 ->whereKey($reservasi->id)
@@ -30,8 +33,9 @@ class PaymentStatusUpdater
                     && (! $lockedReservation->expires_at || ! $lockedReservation->expires_at->isFuture());
                 $reservationCanProceed = ! $deadlinePassed
                     && ! in_array($lockedReservation->status, ['expired', 'dibatalkan'], true);
+                $paymentWasPaid = $payment->status === 'paid';
 
-                if ($payment->status !== 'paid') {
+                if (! $paymentWasPaid) {
                     $payment->update([
                         'status' => 'paid',
                         'paid_at' => now(),
@@ -45,8 +49,11 @@ class PaymentStatusUpdater
 
                 if ($deadlinePassed) {
                     $lockedReservation->update(['status' => 'expired']);
+                    $expiredReservation = $lockedReservation->fresh(['user', 'lapangan', 'pembayaran']);
                 } elseif (in_array($lockedReservation->status, ['pending_payment', 'menunggu_persetujuan'], true)) {
                     $lockedReservation->update(['status' => 'menunggu_persetujuan']);
+                } elseif ($lockedReservation->status === 'expired' && ! $paymentWasPaid) {
+                    $expiredReservation = $lockedReservation->fresh(['user', 'lapangan', 'pembayaran']);
                 }
 
                 if (! $reservationCanProceed) {
@@ -56,11 +63,16 @@ class PaymentStatusUpdater
                     ]);
                 }
             } elseif (in_array($status, ['expire', 'cancel', 'deny'], true) && $payment->status !== 'paid') {
+                $wasExpired = $lockedReservation->status === 'expired';
                 $payment->update([
                     'status' => $status === 'expire' ? 'expired' : 'failed',
                     'payment_gateway_id' => $transaction['transaction_id'] ?? $payment->payment_gateway_id,
                 ]);
                 $lockedReservation->update(['status' => $status === 'expire' ? 'expired' : 'dibatalkan']);
+
+                if ($status === 'expire' && ! $wasExpired) {
+                    $expiredReservation = $lockedReservation->fresh(['user', 'lapangan', 'pembayaran']);
+                }
             } elseif (in_array($status, ['refund', 'partial_refund'], true)) {
                 $payment->update([
                     'status' => 'refunded',
@@ -68,5 +80,10 @@ class PaymentStatusUpdater
                 ]);
             }
         });
+
+        if ($expiredReservation) {
+            Mail::to($expiredReservation->user)
+                ->queue(new ReservationStatusMail($expiredReservation, 'expired'));
+        }
     }
 }

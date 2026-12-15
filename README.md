@@ -38,7 +38,7 @@ Di luar ruang lingkup implementasi saat ini:
   untuk semua lapangan).
 - Pembayaran produksi, sebelum kredensial dan konfigurasi Midtrans produksi
   disediakan dan diuji.
-- Verifikasi alamat email pengguna dan notifikasi SMS/WhatsApp.
+- Notifikasi SMS/WhatsApp.
 - Aplikasi native Android/iOS.
 
 ## 1. Teknologi dan arsitektur
@@ -54,7 +54,7 @@ Di luar ruang lingkup implementasi saat ini:
 | Pembayaran | Midtrans Snap Sandbox |
 | Queue | Laravel database queue |
 | Scheduler | Laravel Scheduler |
-| Email | Laravel Mail, SMTP atau log mailer |
+| Email | Laravel Mail, Resend API, SMTP, atau log mailer |
 
 ```mermaid
 flowchart LR
@@ -66,7 +66,8 @@ flowchart LR
     Midtrans --> Webhook[Payment Webhook]
     Webhook --> DB
     Laravel --> Queue[(jobs)]
-    Queue --> Mail[Email SMTP]
+    Queue --> Mail[Email provider]
+    Laravel --> Mail
     Scheduler[Laravel Scheduler] --> DB
 ```
 
@@ -91,6 +92,10 @@ flowchart LR
   melalui email dan dibatasi waktu.
 - Email sambutan setelah verifikasi, konfirmasi reservasi, dan pembayaran
   berhasil diproses melalui queue.
+- Email pemberitahuan saat admin menyetujui reservasi dan saat reservasi
+  kedaluwarsa karena batas waktu pembayaran.
+- Password registrasi minimal 7 karakter dan wajib mengandung setidaknya satu
+  angka.
 - Dashboard berisi reservasi mendatang dan total jam bermain yang telah selesai.
 
 ### Admin
@@ -102,6 +107,7 @@ flowchart LR
   harga rupiah bulat 0-9.999.999.999, serta status aktif/nonaktif. Hasil
   berhasil dan kesalahan validasi ditampilkan sebagai notifikasi pada area admin.
 - Daftar reservasi dengan jadwal, detail metode/waktu pembayaran, filter, dan persetujuan manual.
+- Email status reservasi dikirim ke pemain setelah persetujuan admin berhasil.
 - Pengaturan hari tutup untuk semua lapangan; tanggal tersebut tidak menerima booking.
 - Dashboard statistik operasional.
 - Laporan pendapatan dan jumlah reservasi.
@@ -239,9 +245,9 @@ utama tetap berada pada file migrasi di `database/migrations`.
 |---|---|
 | `pending_payment` | Reservasi dibuat dan menunggu pembayaran selama 15 menit |
 | `menunggu_persetujuan` | Pembayaran berhasil; menunggu admin menyetujui jadwal |
-| `disetujui` | Reservasi sudah disetujui admin setelah pembayaran terverifikasi |
+| `disetujui` | Reservasi sudah disetujui admin setelah pembayaran terverifikasi; email status disetujui masuk queue |
 | `selesai` | Waktu bermain telah berakhir dan scheduler sudah memprosesnya |
-| `expired` | Batas pembayaran berakhir |
+| `expired` | Batas pembayaran berakhir; email status kedaluwarsa masuk queue |
 | `dibatalkan` | Reservasi dibatalkan atau pembayaran ditolak |
 
 ### Status pembayaran
@@ -256,6 +262,12 @@ utama tetap berada pada file migrasi di `database/migrations`.
 
 Aturan penting:
 
+- Password baru saat registrasi minimal 7 karakter dan mengandung setidaknya
+  satu angka. Password admin yang dibuat dengan `app:create-admin` tetap
+  memakai aturan lebih kuat: minimal 12 karakter, huruf besar/kecil, angka,
+  dan simbol. Aturan registrasi tidak mengubah password akun yang sudah ada.
+- Email pemain harus diverifikasi sebelum mengakses fitur pemain. Route admin
+  hanya memerlukan login dan role admin, bukan verifikasi email.
 - Harga selalu dihitung ulang di backend.
 - Booking menggunakan database transaction dan `lockForUpdate()` pada lapangan.
 - Overlap dicek dalam transaction yang sama.
@@ -267,7 +279,14 @@ Aturan penting:
 - Reservasi lama yang beririsan dengan tanggal tutup tidak dibatalkan otomatis.
   Konfliknya ditampilkan kepada admin agar dapat ditindaklanjuti dengan pemain.
 - Pembayaran terverifikasi tidak otomatis menyetujui reservasi. Admin menyetujui
-  reservasi dari halaman admin setelah pembayaran berhasil.
+  reservasi dari halaman admin setelah pembayaran berhasil. Setelah transisi
+  berhasil ke `disetujui`, sistem mengantrekan email pemberitahuan kepada pemain.
+- Reservasi yang berubah ke `expired` karena scheduler, akses transaksi setelah
+  deadline, atau notifikasi Midtrans `expire` mengantrekan email kedaluwarsa.
+  Transisi berulang tidak mengirim email status kedaluwarsa berulang.
+- Jika settlement Midtrans tiba setelah deadline, pembayaran tercatat `paid`
+  tetapi reservasi tetap `expired`; sistem mengirim email kedaluwarsa yang
+  meminta pemain menghubungi admin untuk rekonsiliasi manual.
 - Setelah Snap menyatakan pembayaran berhasil, server memeriksa status transaksi
   langsung ke Midtrans dan mencocokkan ID transaksi, order, serta nominal.
   Webhook Midtrans tetap dipakai sebagai jalur utama dan fallback.
@@ -316,12 +335,16 @@ flowchart TD
     H -- Tidak --> J[Simpan pending_payment + pembayaran pending]
     J --> K[Generate Snap token]
     K --> L[Popup Midtrans]
+    J --> X[Deadline pembayaran terlewati]
+    X --> Y[Reservasi dan pembayaran expired]
+    Y --> Z[Queue email status kedaluwarsa]
     L --> M{Webhook valid?}
     M -- Tidak --> N[Tolak dan catat error]
     M -- Ya, settlement --> O[Payment paid]
     O --> P[Reservasi menunggu persetujuan admin]
     P --> Q[Admin menyetujui reservasi]
-    Q --> R[Scheduler mengubah menjadi selesai setelah waktu berakhir]
+    Q --> R[Queue email reservasi disetujui]
+    R --> S[Scheduler mengubah menjadi selesai setelah waktu berakhir]
 ```
 
 ## 8. Sequence diagram pembayaran
@@ -352,6 +375,7 @@ sequenceDiagram
     App-->>Midtrans: 200 OK
     Admin->>App: Setujui reservasi secara manual
     App->>DB: Status reservasi disetujui
+    App->>Queue: Queue ReservationStatusMail disetujui
     UI->>App: GET /transactions/{id}/status
     App-->>UI: Status terbaru
 ```
@@ -384,7 +408,8 @@ sequenceDiagram
 Scheduler terdaftar pada bootstrap Laravel dan dijalankan setiap menit untuk:
 
 - Mengubah reservasi `pending_payment` yang melewati `expires_at` menjadi
-  `expired` dan mengubah pembayaran terkait dari `pending` menjadi `expired`.
+  `expired` dan mengubah pembayaran terkait dari `pending` menjadi `expired`,
+  lalu mengantrekan email kedaluwarsa satu kali.
 - Mengubah reservasi yang sudah disetujui admin menjadi `selesai` setelah waktu bermain
   berakhir, termasuk booking lintas tengah malam.
 
@@ -394,8 +419,9 @@ php artisan schedule:work
 
 Jalankan queue untuk:
 
-- Welcome email.
-- Payment success email.
+- Email sambutan setelah verifikasi email.
+- Konfirmasi booking dan pembayaran berhasil.
+- Pemberitahuan reservasi disetujui dan kedaluwarsa.
 
 ```powershell
 php artisan queue:work
@@ -410,8 +436,9 @@ php artisan queue:work
 - Node.js dan NPM.
 - MySQL atau MariaDB.
 - Kredensial Midtrans Sandbox untuk alur pembayaran end-to-end.
-- SMTP jika email sungguhan ingin dikirim. Default `.env.example` menggunakan
-  mailer `log`, sehingga email dicatat ke log dan tidak terkirim ke inbox.
+- Konfigurasi Resend API atau SMTP jika email sungguhan ingin dikirim. Default
+  `.env.example` menggunakan mailer `log`, sehingga email dicatat ke log dan
+  tidak terkirim ke inbox.
 
 ### Setup
 
@@ -520,10 +547,14 @@ atau mengakses transaksi.
 Pengguna lama dengan `email_verified_at` kosong juga perlu login, lalu meminta
 tautan verifikasi ulang dari halaman verifikasi.
 
-Email sambutan, konfirmasi reservasi, dan pembayaran berhasil menggunakan
-queue. `.env.example` sengaja memakai `MAIL_MAILER=log` untuk development,
+Email sambutan, konfirmasi reservasi, pembayaran berhasil, persetujuan
+reservasi, dan kedaluwarsa menggunakan queue. Notifikasi verifikasi email
+dikirim langsung dari service web saat registrasi atau permintaan kirim ulang.
+`.env.example` sengaja memakai `MAIL_MAILER=log` untuk development,
 sehingga email hanya masuk ke log dan **tidak dikirim ke inbox**. Untuk
-production, isi konfigurasi provider SMTP/email pada environment hosting:
+production, isi konfigurasi provider email pada environment hosting. Contoh
+berikut hanya untuk SMTP; Railway Free/Trial/Hobby harus memakai HTTPS API
+seperti Resend:
 
 ```env
 MAIL_MAILER=smtp
@@ -536,9 +567,10 @@ MAIL_FROM_ADDRESS=alamat-terverifikasi@domain-anda
 MAIL_FROM_NAME="MILL PADEL"
 ```
 
-Jangan commit kredensial tersebut. Alamat pengirim harus diverifikasi oleh
-provider SMTP. Email verifikasi dikirim saat registrasi; email sambutan,
-konfirmasi booking, dan pembayaran berhasil diproses oleh queue worker.
+Jangan commit kredensial tersebut. Alamat pengirim/domain harus diverifikasi
+oleh provider. Email verifikasi dikirim langsung saat registrasi; email
+sambutan, konfirmasi booking, pembayaran berhasil, persetujuan, dan
+kedaluwarsa diproses oleh queue worker.
 Dengan `QUEUE_CONNECTION=database`, worker harus berjalan terus-menerus agar
 email antrean terkirim:
 
@@ -556,18 +588,12 @@ php artisan queue:work --sleep=3 --tries=3 --timeout=60
    tersedia mulai paket Pro. Setelah upgrade ke Pro, redeploy service agar
    perubahan jaringan berlaku. Lihat [dokumentasi outbound networking
    Railway](https://docs.railway.com/networking/outbound-networking).
-3. Untuk Resend, buat API key dari menu **API Keys** di
-   [resend.com/api-keys](https://resend.com/api-keys), lalu verifikasi
-   domain/alamat pengirim di Resend. Simpan key sebagai secret dan jangan
-   tempelkan di source code, README, atau chat. Tambahkan dukungan transport
-   Laravel sebelum deploy:
-
-   ```sh
-   composer require resend/resend-php
-   ```
-
-   Deploy perubahan `composer.json` dan `composer.lock`, lalu atur variabel
-   berikut pada service web **dan** worker Railway:
+3. Dukungan transport Resend dan dependensi `resend/resend-php` sudah tercatat
+   di `composer.json`/`composer.lock`. Untuk memakai Resend, buat API key dari
+   menu **API Keys** di [resend.com/api-keys](https://resend.com/api-keys),
+   lalu verifikasi domain/alamat pengirim. Simpan key sebagai secret dan jangan
+   tempelkan di source code, README, atau chat. Atur variabel berikut pada
+   service web **dan** worker Railway:
 
    ```env
    MAIL_MAILER=resend
@@ -595,7 +621,8 @@ php artisan queue:work --sleep=3 --tries=3 --timeout=60
 
    Jangan mengganti Start Command service web dengan perintah worker; web
    tetap menjalankan aplikasi HTTP. Worker harus berjalan terus-menerus agar
-   email sambutan, konfirmasi reservasi, dan email pembayaran diproses.
+   email sambutan, konfirmasi reservasi, email status persetujuan/kedaluwarsa,
+   dan email pembayaran diproses.
 6. Redeploy/restart service web dan worker setelah mengubah variabel. Coba
    registrasi dengan inbox yang dapat diakses, klik tautan verifikasi, lalu
    lakukan booking untuk menguji email konfirmasi.
@@ -624,8 +651,9 @@ MAIL_FROM_ADDRESS=alamat-gmail-anda
 MAIL_FROM_NAME="MILL PADEL"
 ```
 
-Untuk alamat seperti `no-reply@padel.space`, diperlukan domain dan SMTP
-bisnis yang sudah terverifikasi. Jangan commit `.env` atau credential.
+Untuk alamat seperti `no-reply@padel.space`, domain harus dimiliki dan
+diverifikasi pada provider email yang digunakan. Jangan commit `.env`, SMTP
+password, atau Resend API key.
 
 ## 14. Route utama
 
@@ -637,13 +665,16 @@ bisnis yang sudah terverifikasi. Jangan commit `.env` atau credential.
 | GET | `/courts` | Daftar lapangan |
 | GET | `/courts/{lapangan}` | Detail lapangan |
 | GET, POST | `/login` | Form dan proses login; POST dibatasi middleware throttle |
-| GET, POST | `/register` | Form dan proses registrasi |
+| GET, POST | `/register` | Form dan proses registrasi; password minimal 7 karakter dan mengandung angka |
 | POST | `/logout` | Logout (memerlukan autentikasi) |
 
 ### Pemain
 
 | Method | URI | Fungsi |
 |---|---|---|
+| GET | `/email/verify` | Halaman pemberitahuan verifikasi untuk pemain |
+| GET | `/email/verify/{id}/{hash}` | Memverifikasi email melalui tautan bertanda tangan |
+| POST | `/email/verification-notification` | Mengirim ulang tautan verifikasi |
 | GET | `/dashboard` | Dashboard pemain |
 | GET | `/booking` | Form booking |
 | POST | `/booking` | Membuat reservasi |
@@ -712,7 +743,9 @@ Pemain : player@padel.space / password
 Seeder juga membuat tiga record lapangan demo. Data fixture tersebut hanya
 untuk development; seeder melewati pembuatan data demo pada environment
 production. Kredensial di atas hanya untuk development dan harus diganti atau
-dihapus sebelum deployment.
+dihapus sebelum deployment. Password `password` pada akun fixture dibuat
+langsung oleh seeder untuk development; pendaftaran akun baru memiliki aturan
+password yang berbeda.
 
 ## 16. Testing dan verifikasi
 
@@ -734,11 +767,14 @@ Pengujian feature yang tersedia mencakup:
 - Verifikasi signature webhook.
 - Idempotensi settlement.
 - Persetujuan reservasi manual setelah pembayaran terverifikasi.
+- Email status setelah admin menyetujui reservasi.
 - Jadwal tutup global dan pencegahan booking pada hari tutup.
 - Status pembayaran.
 - Dashboard metric.
 - Registrasi, verifikasi tautan email, resend verifikasi, dan email sambutan.
-- Pengiriman email konfirmasi booking melalui queue.
+- Validasi password registrasi minimal 7 karakter dan setidaknya satu angka.
+- Pengiriman email konfirmasi booking dan kedaluwarsa, termasuk idempotensi
+  notifikasi expiration yang berulang.
 
 Test otomatis menggunakan SQLite agar cepat. Validasi concurrency produksi
 tetap harus dilakukan pada MySQL/MariaDB karena perilaku row locking SQLite
@@ -748,13 +784,17 @@ tidak identik dengan database produksi.
 
 - Webhook Midtrans harus menggunakan URL publik yang dapat diakses Midtrans.
 - Queue worker wajib aktif agar email queued diproses.
+- Email persetujuan dan kedaluwarsa dikirim hanya ketika status reservasi
+  benar-benar berubah; notifikasi expired berulang tidak mengantrekan email
+  status yang sama kembali.
 - Scheduler wajib aktif agar expiration dan status `selesai` berjalan otomatis.
 - Jangan gunakan data demo pada production. `DatabaseSeeder` melewati pembuatan
   akun/lapangan demo pada environment production dan menampilkan peringatan;
   buat akun admin dengan `php artisan app:create-admin`.
 - Buat akun admin production secara terpisah dengan kredensial unik yang kuat;
   jangan memakai akun development atau menyimpan password di repository.
-- Credential Midtrans, SMTP, App Password, dan `.env` tidak boleh di-commit.
+- Credential Midtrans, SMTP, App Password, Resend API key, dan `.env` tidak
+  boleh di-commit.
 - Refund belum memiliki flow manual admin; notifikasi refund Midtrans yang
   valid dicatat sebagai `refunded`.
 - Status pembayaran tidak boleh diubah manual dari browser atau dashboard.
@@ -764,9 +804,11 @@ tidak identik dengan database produksi.
 ### Alur pemain
 
 1. Tamu membuka landing page atau katalog lapangan aktif.
-2. Tamu membuat akun. Backend memvalidasi nama, email unik, dan password,
-   menyimpan password dalam bentuk hash, mengantrekan email sambutan, lalu
-   membuat sesi login.
+2. Tamu membuat akun. Backend memvalidasi nama, email unik, serta password
+   (minimal 7 karakter dan satu angka), menyimpan password dalam bentuk hash,
+   mengirim tautan verifikasi, lalu membuat sesi login. Pemain harus
+   memverifikasi email sebelum menggunakan fitur pemain; email sambutan
+   diantrekan setelah verifikasi berhasil.
 3. Pemain membuka formulir booking, memilih tanggal, durasi 1-3 jam, lapangan,
    dan jam mulai dari slot yang tersedia.
 4. Antarmuka meminta ketersediaan dari `GET /availability`. Server hanya
@@ -775,23 +817,31 @@ tidak identik dengan database produksi.
 5. Pemain mengirim `POST /booking`. Server memvalidasi input, menghitung harga
    dengan harga per jam pada database, memeriksa tanggal tutup dan overlap,
    lalu menyimpan reservasi beserta pembayaran `pending` dalam transaksi DB.
+   Email konfirmasi booking diantrekan setelah reservasi berhasil dibuat.
 6. Pemain diarahkan ke detail transaksi dan meminta Snap token. Snap dibuka
    dari browser untuk menyelesaikan pembayaran.
 7. Midtrans mengirim notifikasi server-ke-server. Server memvalidasi signature,
    kecocokan order dan nominal sebelum mencatat status. Jika pembayaran sukses,
-   reservasi berpindah ke `menunggu_persetujuan`.
+   reservasi berpindah ke `menunggu_persetujuan` dan email pembayaran berhasil
+   diantrekan.
 8. Pemain dapat melihat status terkini. Jika callback Snap memuat
    `transaction_id`, antarmuka dapat meminta sinkronisasi server ke server
    melalui `POST /transactions/{id}/sync-status`.
-9. Admin meninjau dan menyetujui reservasi yang sudah dibayar. Setelah waktu
-   bermain berakhir, scheduler mengubah statusnya menjadi `selesai`.
+9. Admin meninjau dan menyetujui reservasi yang sudah dibayar. Status
+   `disetujui` memicu email pemberitahuan. Setelah waktu bermain berakhir,
+   scheduler mengubah statusnya menjadi `selesai`.
+10. Jika batas pembayaran 15 menit berakhir sebelum pembayaran tercatat,
+    scheduler atau notifikasi Midtrans mengubah reservasi menjadi `expired`
+    dan mengantrekan email kedaluwarsa. Settlement terlambat tidak mengaktifkan
+    kembali reservasi; pemain diminta menghubungi admin untuk rekonsiliasi.
 
 ### Alur admin
 
 1. Admin login dan diarahkan ke dashboard admin.
 2. Admin mengelola lapangan aktif/nonaktif, harga per jam, reservasi dan laporan.
 3. Admin dapat menyetujui reservasi hanya jika status reservasi
-   `menunggu_persetujuan` dan pembayaran `paid`.
+   `menunggu_persetujuan` dan pembayaran `paid`. Setelah perubahan status
+   berhasil, email persetujuan diantrekan kepada pemain.
 4. Admin membuat jadwal tutup global. Sistem menolak penutupan jika ada
    reservasi aktif yang jatuh pada tanggal tersebut, termasuk reservasi malam
    sebelumnya yang melewati tengah malam.
@@ -811,7 +861,7 @@ ke API Midtrans yang dicocokkan dengan reservasi lokal.
 app/
   Http/Controllers/       Controller HTTP untuk pemain, admin, auth, webhook
   Http/Middleware/        Pembatasan role dan data Inertia bersama
-  Mail/                   Email verifikasi, sambutan, reservasi, dan pembayaran
+  Mail/                   Email verifikasi, sambutan, booking, pembayaran, dan status reservasi
   Models/                 Model Eloquent dan relasi data
   Services/Booking/       Validasi ketersediaan dan pembuatan reservasi
   Services/Payment/       Midtrans dan pembaruan status pembayaran
@@ -843,6 +893,14 @@ tests/Feature/            Pengujian alur HTTP dan aturan bisnis
   (`lockForUpdate`), dan pemeriksaan interval reservasi aktif.
 - **Metode verifikasi pembayaran:** validasi signature notifikasi, kecocokan
   order dan jumlah, serta query status ke Midtrans setelah callback Snap.
+- **Kebijakan akun:** pemain harus memverifikasi email sebelum memakai fitur
+  pemain; password registrasi minimal 7 karakter dan mengandung angka. Route
+  admin memerlukan autentikasi dan role admin, tidak mewajibkan verifikasi
+  email; pembuatan admin production memakai aturan password yang lebih kuat.
+- **Notifikasi email:** email dikirim untuk verifikasi, sambutan setelah
+  verifikasi, konfirmasi booking, pembayaran berhasil, persetujuan admin, dan
+  status kedaluwarsa. Mailable yang memakai queue memerlukan worker aktif dan
+  provider email yang benar.
 - **Metode pengujian yang tersedia di repository:** PHPUnit melalui
   `php artisan test`, menggunakan SQLite in-memory berdasarkan `phpunit.xml`.
 - **Batas generalisasi pengujian:** SQLite bukan pengganti pengujian lock
@@ -888,10 +946,15 @@ mencakup wawancara, survei, atau pengujian usability.
 | TC-09 | Webhook settlement yang valid dikirim dua kali | Pembayaran paid, reservasi menunggu persetujuan, email tidak diduplikasi |
 | TC-10 | Pengguna membuka transaksi milik pengguna lain | Akses ditolak |
 | TC-11 | Admin menutup tanggal yang memiliki booking aktif | Tanggal tidak ditutup dan konflik dilaporkan |
-| TC-12 | Scheduler memproses reservasi lewat waktu | Pending yang kedaluwarsa menjadi expired; reservasi disetujui yang selesai menjadi selesai |
+| TC-12 | Scheduler memproses reservasi lewat waktu | Pending yang kedaluwarsa menjadi expired, pembayaran ikut expired, dan email kedaluwarsa masuk queue; reservasi disetujui yang selesai menjadi selesai |
 | TC-13 | Pemain belum memverifikasi email membuka booking | Pemain diarahkan ke halaman verifikasi dan booking tidak dibuat |
 | TC-14 | Pemain membuka tautan verifikasi bertanda tangan yang valid | Email ditandai terverifikasi dan email sambutan masuk antrean |
 | TC-15 | Pemain berhasil membuat reservasi | Email konfirmasi reservasi masuk antrean |
+| TC-16 | Admin menyetujui reservasi paid | Status menjadi disetujui dan email persetujuan masuk queue satu kali |
+| TC-17 | Midtrans mengirim status expire berulang | Status reservasi expired dan email kedaluwarsa tidak diduplikasi |
+| TC-18 | Pemain mendaftar dengan password terlalu pendek atau tanpa angka | Registrasi ditolak dengan error validasi password |
+| TC-19 | Pemain mendaftar dengan password 7 karakter yang mengandung angka | Registrasi lolos validasi password |
+| TC-20 | Settlement tiba setelah reservasi lebih dulu expired | Pembayaran tercatat paid, reservasi tetap expired, dan email rekonsiliasi dikirim satu kali |
 
 Tabel tersebut merupakan **skenario yang bisa diuji**, bukan hasil uji.
 Masukkan hasil aktual (berhasil/gagal), tanggal, versi aplikasi, konfigurasi,

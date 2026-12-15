@@ -7,7 +7,6 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Validation\Rules\Password;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -33,7 +32,10 @@ class AuthController extends Controller
         $data = $request->validate([
             'nama' => ['required', 'string', 'max:120'],
             'email' => ['required', 'email:rfc', 'max:255', 'unique:users,email'],
-            'password' => ['required', 'confirmed', Password::defaults()],
+            'password' => ['required', 'confirmed', 'string', 'min:7', 'regex:/[0-9]/'],
+        ], [
+            'password.min' => 'Kata sandi harus terdiri dari minimal 7 karakter.',
+            'password.regex' => 'Kata sandi harus mengandung minimal 1 angka.',
         ]);
         $user = User::create([...$data, 'password' => Hash::make($data['password']), 'role' => 'user']);
         $user->sendEmailVerificationNotification();

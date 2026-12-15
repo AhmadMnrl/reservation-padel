@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Mail\ReservationStatusMail;
 use App\Models\Lapangan;
 use App\Models\JadwalTutup;
 use App\Models\Reservasi;
@@ -10,6 +11,7 @@ use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -80,11 +82,28 @@ class AdminController extends Controller
 
     public function approveReservation(Reservasi $reservasi): RedirectResponse
     {
-        if ($reservasi->status !== 'menunggu_persetujuan' || $reservasi->pembayaran?->status !== 'paid') {
+        $approvedReservation = DB::transaction(function () use ($reservasi): ?Reservasi {
+            $lockedReservation = Reservasi::query()
+                ->whereKey($reservasi->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+            $payment = $lockedReservation->pembayaran()->lockForUpdate()->first();
+
+            if ($lockedReservation->status !== 'menunggu_persetujuan' || $payment?->status !== 'paid') {
+                return null;
+            }
+
+            $lockedReservation->update(['status' => 'disetujui']);
+
+            return $lockedReservation->fresh(['user', 'lapangan', 'pembayaran']);
+        });
+
+        if (! $approvedReservation) {
             return back()->with('error', 'Reservasi belum dapat disetujui. Pastikan pembayaran sudah terverifikasi.');
         }
 
-        $reservasi->update(['status' => 'disetujui']);
+        Mail::to($approvedReservation->user)
+            ->queue(new ReservationStatusMail($approvedReservation, 'disetujui'));
 
         return back()->with('success', 'Reservasi disetujui.');
     }

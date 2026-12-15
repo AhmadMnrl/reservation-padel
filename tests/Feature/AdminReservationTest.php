@@ -2,10 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Mail\ReservationStatusMail;
 use App\Models\Lapangan;
 use App\Models\Reservasi;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
 class AdminReservationTest extends TestCase
@@ -14,6 +16,7 @@ class AdminReservationTest extends TestCase
 
     public function test_admin_can_approve_a_paid_reservation_manually(): void
     {
+        Mail::fake();
         $admin = User::factory()->create(['role' => 'admin']);
         $player = User::factory()->create(['nama' => 'Pemain Contoh']);
         $court = Lapangan::create(['nama' => 'Court Test', 'harga_per_jam' => 150000, 'status' => 'aktif']);
@@ -29,8 +32,12 @@ class AdminReservationTest extends TestCase
         $reservation->pembayaran()->create(['amount' => 150000, 'status' => 'paid']);
 
         $this->actingAs($admin)->post("/admin/reservations/{$reservation->id}/approve")->assertRedirect();
+        $this->actingAs($admin)->post("/admin/reservations/{$reservation->id}/approve")
+            ->assertSessionHas('error');
 
         $this->assertDatabaseHas('reservasi', ['id' => $reservation->id, 'status' => 'disetujui']);
+        Mail::assertQueued(ReservationStatusMail::class, fn (ReservationStatusMail $mail): bool => $mail->status === 'disetujui');
+        Mail::assertQueuedCount(1);
     }
 
     public function test_admin_cannot_create_a_court_with_fractional_rupiah_price(): void
