@@ -651,8 +651,9 @@ tidak identik dengan database produksi.
 - Webhook Midtrans harus menggunakan URL publik yang dapat diakses Midtrans.
 - Queue worker wajib aktif agar email queued diproses.
 - Scheduler wajib aktif agar expiration dan status `selesai` berjalan otomatis.
-- Jangan jalankan seeder demo pada production. `DatabaseSeeder` berisi akun
-  password default, dan sekarang menolak dijalankan pada environment production.
+- Jangan gunakan data demo pada production. `DatabaseSeeder` melewati pembuatan
+  akun/lapangan demo pada environment production dan menampilkan peringatan;
+  buat akun admin dengan `php artisan app:create-admin`.
 - Buat akun admin production secara terpisah dengan kredensial unik yang kuat;
   jangan memakai akun development atau menyimpan password di repository.
 - Credential Midtrans, SMTP, App Password, dan `.env` tidak boleh di-commit.
@@ -871,8 +872,8 @@ pengumpulan data penelitian, verifikasi hasil, atau sitasi sumber ilmiah.
    ```
 
    Cadangkan database sebelum migrasi. Jangan gunakan `migrate:fresh` pada
-   production. Jangan tambahkan `--seed`: seeder hanya untuk development dan
-   ditolak ketika `APP_ENV=production`.
+   production. Seeder demo hanya untuk development; pada production seeder
+   melewati data demo dan menampilkan peringatan.
 5. Buat akun admin production dengan perintah interaktif berikut. Password
    diminta secara tersembunyi, divalidasi (minimal 12 karakter, huruf besar/
    kecil, angka, simbol), dan tidak perlu ditulis sebagai argumen shell:
@@ -904,3 +905,55 @@ pengumpulan data penelitian, verifikasi hasil, atau sitasi sumber ilmiah.
 Sesuaikan service manager, web server, dan path perintah dengan provider
 hosting. Periksa environment production dengan data uji yang aman sebelum
 menerima transaksi nyata.
+
+### Railway dengan `php artisan serve`
+
+- Build command harus memasang dependensi PHP dan membuat aset frontend:
+
+  ```sh
+  composer install --no-dev --optimize-autoloader
+  npm ci
+  npm run build
+  ```
+
+- Jalankan migrasi terhadap database Railway sebelum aplikasi menerima
+  request. Gunakan pre-deploy/release command bila tersedia:
+
+  ```sh
+  php artisan migrate --force
+  ```
+
+- Jika provider tidak menyediakan release command, start command dapat
+  menjalankan migrasi sebelum web server:
+
+  ```sh
+  php artisan migrate --force && php artisan serve --host=0.0.0.0 --port="${PORT:-8080}"
+  ```
+
+  Atur `PORT` sesuai port yang diberikan Railway. Jangan memakai output
+  `php artisan migrate:status` dari komputer lokal sebagai bukti migrasi
+  database Railway; jalankan pemeriksaan dari shell/runtime yang memakai
+  environment dan koneksi database Railway.
+
+### Troubleshooting HTTP 419 pada sinkronisasi pembayaran
+
+`POST /transactions/{id}/sync-status` adalah route web terautentikasi dan
+memerlukan sesi serta token CSRF yang valid; jangan mengecualikannya dari
+middleware CSRF. Jika route mengembalikan 419 pada hosting:
+
+- Pastikan browser mengirim cookie sesi dan header `X-CSRF-TOKEN`; lakukan hard
+  refresh setelah perubahan domain atau konfigurasi sesi.
+- Pastikan semua instance aplikasi memakai `APP_KEY` yang sama dan konsisten,
+  `SESSION_DRIVER=database` (atau penyimpanan sesi bersama), serta database sesi
+  yang sama. Rotasi `APP_KEY` dapat membuat sesi lama tidak berlaku.
+- Untuk domain production HTTPS, set `SESSION_SECURE_COOKIE=true`. Biarkan
+  `SESSION_DOMAIN` kosong kecuali memang perlu berbagi sesi lintas subdomain;
+  jika diisi, nilainya harus berupa domain cookie yang benar, bukan URL dengan
+  skema atau path.
+- Setelah mengubah environment, bersihkan cache konfigurasi lalu bangun ulang:
+  `php artisan optimize:clear` dan `php artisan config:cache`.
+
+Pesan `Network Error` dari asset Snap dapat berasal dari request Snap di
+browser dan tidak dengan sendirinya membuktikan pembayaran gagal. Verifikasi
+status melalui webhook Midtrans dan endpoint status aplikasi; jangan meminta
+pemain membayar ulang hanya berdasarkan pesan console browser.

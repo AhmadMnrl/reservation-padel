@@ -17,7 +17,9 @@ class DatabaseSeeder extends Seeder
     public function run(): void
     {
         if (app()->isProduction()) {
-            throw new \LogicException('DatabaseSeeder berisi data demo. Buat akun admin produksi secara terpisah.');
+            $this->command?->warn('DatabaseSeeder melewati data demo di production. Buat akun admin dengan php artisan app:create-admin.');
+
+            return;
         }
 
         User::updateOrCreate(['email' => 'admin@padel.space'], ['nama' => 'Padel Admin', 'password' => Hash::make('password'), 'role' => 'admin']);

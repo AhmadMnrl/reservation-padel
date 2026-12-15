@@ -37,8 +37,8 @@ export default function Show({ transaction }: { transaction: Reservation }) {
     const { flash } = usePage<PageProps>().props;
     const [paymentMessage, setPaymentMessage] = useState('');
 
-    const watchPaymentStatus = () => {
-        setPaymentMessage('Menunggu verifikasi pembayaran dari Midtrans.');
+    const watchPaymentStatus = (initialMessage = 'Menunggu verifikasi pembayaran dari Midtrans.') => {
+        setPaymentMessage(initialMessage);
         let attempts = 0;
         let timer: number | undefined;
         const checkStatus = () => {
@@ -66,8 +66,14 @@ export default function Show({ transaction }: { transaction: Reservation }) {
 
     const syncPaymentStatus = (transactionId: string) => {
         const csrfToken = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? '';
+        if (!csrfToken) {
+            watchPaymentStatus('Token keamanan tidak ditemukan. Muat ulang halaman; status pembayaran tetap menunggu verifikasi Midtrans.');
+            return;
+        }
+
         fetch(`/transactions/${transaction.id}/sync-status`, {
             method: 'POST',
+            credentials: 'same-origin',
             headers: {
                 Accept: 'application/json',
                 'Content-Type': 'application/json',
@@ -76,6 +82,9 @@ export default function Show({ transaction }: { transaction: Reservation }) {
             body: JSON.stringify({ transaction_id: transactionId }),
         })
             .then(response => {
+                if (response.status === 419) {
+                    throw new Error('Sesi keamanan berakhir. Muat ulang halaman untuk memperbarui status; jangan membayar ulang.');
+                }
                 if (!response.ok) throw new Error('Status Midtrans belum dapat diverifikasi.');
                 return response.json() as Promise<{ reservation_status: string; payment_status: string | null }>;
             })
@@ -86,7 +95,9 @@ export default function Show({ transaction }: { transaction: Reservation }) {
                     watchPaymentStatus();
                 }
             })
-            .catch(() => watchPaymentStatus());
+            .catch((error: unknown) => watchPaymentStatus(
+                error instanceof Error ? error.message : 'Status Midtrans belum dapat diverifikasi.',
+            ));
     };
 
     useEffect(() => {
