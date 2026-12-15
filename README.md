@@ -530,7 +530,7 @@ MAIL_MAILER=smtp
 MAIL_HOST=smtp.provider-anda
 MAIL_PORT=587
 MAIL_USERNAME=akun-smtp-anda
-MAIL_PASSWORD=password-atau-api-key-smtp
+MAIL_PASSWORD=password-smtp-anda
 MAIL_ENCRYPTION=tls
 MAIL_FROM_ADDRESS=alamat-terverifikasi@domain-anda
 MAIL_FROM_NAME="MILL PADEL"
@@ -556,18 +556,29 @@ php artisan queue:work --sleep=3 --tries=3 --timeout=60
    tersedia mulai paket Pro. Setelah upgrade ke Pro, redeploy service agar
    perubahan jaringan berlaku. Lihat [dokumentasi outbound networking
    Railway](https://docs.railway.com/networking/outbound-networking).
-3. Untuk Resend, verifikasi domain/alamat pengirim di Resend, lalu tambahkan
-   dukungan transport Laravel sebelum deploy:
+3. Untuk Resend, buat API key dari menu **API Keys** di
+   [resend.com/api-keys](https://resend.com/api-keys), lalu verifikasi
+   domain/alamat pengirim di Resend. Simpan key sebagai secret dan jangan
+   tempelkan di source code, README, atau chat. Tambahkan dukungan transport
+   Laravel sebelum deploy:
 
    ```sh
    composer require resend/resend-php
    ```
 
-   Deploy perubahan `composer.json` dan `composer.lock`, lalu pada service web
-   Railway atur `MAIL_MAILER=resend`, `RESEND_API_KEY` dari dashboard Resend,
-   `MAIL_FROM_ADDRESS` yang sudah diverifikasi, dan
-   `MAIL_FROM_NAME="MILL PADEL"`. Pastikan `APP_URL` menunjuk ke URL HTTPS
-   aplikasi yang aktif.
+   Deploy perubahan `composer.json` dan `composer.lock`, lalu atur variabel
+   berikut pada service web **dan** worker Railway:
+
+   ```env
+   MAIL_MAILER=resend
+   RESEND_API_KEY=re_...
+   MAIL_FROM_ADDRESS=alamat-yang-sudah-diverifikasi
+   MAIL_FROM_NAME="MILL PADEL"
+   ```
+
+   Isi `RESEND_API_KEY` di Railway dengan key yang dibuat di dashboard Resend;
+   jangan commit nilainya. Pastikan `APP_URL` menunjuk ke URL HTTPS aplikasi
+   yang aktif dan kedua service memakai `APP_KEY` serta database yang sama.
 4. Jika paket Railway Pro dan memilih SMTP, atur variabel `MAIL_*` sesuai
    provider. Untuk Gmail, gunakan App Password (akun harus mengaktifkan
    2-Step Verification), bukan password login Gmail. Contoh variabel Gmail
@@ -590,8 +601,8 @@ php artisan queue:work --sleep=3 --tries=3 --timeout=60
    lakukan booking untuk menguji email konfirmasi.
 7. Jika email verifikasi tidak terkirim, periksa log service web untuk
    kesalahan koneksi/provider. Jika email antrean tidak terkirim, periksa log
-   worker dan antrean `jobs`/`failed_jobs`; gunakan `php artisan queue:failed` untuk
-   melihat job gagal. Setelah memperbaiki penyebabnya, job dapat dicoba ulang
+   worker dan antrean `jobs`/`failed_jobs`; gunakan `php artisan queue:failed`
+   untuk melihat job gagal. Setelah memperbaiki penyebabnya, job dapat dicoba ulang
    dengan `php artisan queue:retry all`.
 
 Kolom `users.email_verified_at` dan tabel queue `jobs`/`failed_jobs` sudah
@@ -943,7 +954,8 @@ pengumpulan data penelitian, verifikasi hasil, atau sitasi sumber ilmiah.
    `pdo_mysql`, Composer, Node.js/NPM untuk build, serta MySQL/MariaDB.
 2. Deploy kode dan siapkan `.env` production di luar version control. Atur
    `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL` HTTPS, `APP_KEY` yang
-   aman, `APP_TIMEZONE=Asia/Jakarta`, database production, SMTP, serta
+   aman, `APP_TIMEZONE=Asia/Jakarta`, database production, konfigurasi email
+   yang sesuai dengan batasan provider/platform, serta
    kredensial Midtrans production yang benar. Aktifkan cookie HTTPS dengan
    `SESSION_SECURE_COOKIE=true`.
 3. Pastikan document root web server menunjuk hanya ke folder `public`.
