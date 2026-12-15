@@ -546,13 +546,61 @@ email antrean terkirim:
 php artisan queue:work --sleep=3 --tries=3 --timeout=60
 ```
 
-Pada Railway, jalankan queue worker sebagai service terpisah dengan kode dan
-environment yang sama, lalu redeploy/restart keduanya setelah mengubah
-environment agar konfigurasi terbaru digunakan. Periksa log aplikasi untuk
-kesalahan SMTP, dan periksa `jobs`/`failed_jobs` bila email antrean belum
-diproses.
+### Mengaktifkan email di Railway
 
-Contoh konfigurasi untuk development dengan Gmail App Password:
+1. Deploy versi kode terbaru ke service web Railway.
+2. Periksa batasan paket Railway sebelum memilih konfigurasi email: paket
+   Free, Trial, dan Hobby memblokir koneksi SMTP keluar. Pada paket tersebut,
+   gunakan provider transactional email melalui HTTPS API (Railway
+   merekomendasikan Resend); jangan gunakan contoh Gmail SMTP di bawah. SMTP
+   tersedia mulai paket Pro. Setelah upgrade ke Pro, redeploy service agar
+   perubahan jaringan berlaku. Lihat [dokumentasi outbound networking
+   Railway](https://docs.railway.com/networking/outbound-networking).
+3. Untuk Resend, verifikasi domain/alamat pengirim di Resend, lalu tambahkan
+   dukungan transport Laravel sebelum deploy:
+
+   ```sh
+   composer require resend/resend-php
+   ```
+
+   Deploy perubahan `composer.json` dan `composer.lock`, lalu pada service web
+   Railway atur `MAIL_MAILER=resend`, `RESEND_API_KEY` dari dashboard Resend,
+   `MAIL_FROM_ADDRESS` yang sudah diverifikasi, dan
+   `MAIL_FROM_NAME="MILL PADEL"`. Pastikan `APP_URL` menunjuk ke URL HTTPS
+   aplikasi yang aktif.
+4. Jika paket Railway Pro dan memilih SMTP, atur variabel `MAIL_*` sesuai
+   provider. Untuk Gmail, gunakan App Password (akun harus mengaktifkan
+   2-Step Verification), bukan password login Gmail. Contoh variabel Gmail
+   ada di bawah.
+5. Buat service Railway kedua dari repository dan branch yang sama untuk
+   worker. Berikan worker konfigurasi environment yang sama dengan service
+   web, khususnya `APP_KEY`, koneksi database, `APP_URL`, `QUEUE_CONNECTION`,
+   dan variabel provider email (`MAIL_*` serta `RESEND_API_KEY` bila memakai
+   Resend). Atur **Start Command** service worker menjadi:
+
+   ```sh
+   php artisan queue:work --sleep=3 --tries=3 --timeout=60
+   ```
+
+   Jangan mengganti Start Command service web dengan perintah worker; web
+   tetap menjalankan aplikasi HTTP. Worker harus berjalan terus-menerus agar
+   email sambutan, konfirmasi reservasi, dan email pembayaran diproses.
+6. Redeploy/restart service web dan worker setelah mengubah variabel. Coba
+   registrasi dengan inbox yang dapat diakses, klik tautan verifikasi, lalu
+   lakukan booking untuk menguji email konfirmasi.
+7. Jika email verifikasi tidak terkirim, periksa log service web untuk
+   kesalahan koneksi/provider. Jika email antrean tidak terkirim, periksa log
+   worker dan antrean `jobs`/`failed_jobs`; gunakan `php artisan queue:failed` untuk
+   melihat job gagal. Setelah memperbaiki penyebabnya, job dapat dicoba ulang
+   dengan `php artisan queue:retry all`.
+
+Kolom `users.email_verified_at` dan tabel queue `jobs`/`failed_jobs` sudah
+disediakan oleh migration proyek. Deploy migration pending dengan
+`php artisan migrate --force` bila belum dijalankan; jangan gunakan
+`migrate:fresh` pada database production.
+
+Contoh konfigurasi SMTP untuk development lokal atau Railway Pro dengan Gmail
+App Password:
 
 ```env
 MAIL_MAILER=smtp
