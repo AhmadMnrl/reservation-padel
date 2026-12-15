@@ -31,14 +31,24 @@ return Application::configure(basePath: dirname(__DIR__))
             ->everyMinute();
     })
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->validateCsrfTokens(except: ['midtrans/notification']);
-        $middleware->alias([
-            'admin' => \App\Http\Middleware\EnsureUserIsAdmin::class,
-            'player' => \App\Http\Middleware\EnsurePlayer::class,
-            'nonadmin' => \App\Http\Middleware\RedirectAdminsToDashboard::class,
-        ]);
-        $middleware->web(append: [\App\Http\Middleware\HandleInertiaRequests::class]);
-    })
+    // Trust Railway reverse proxy
+    $middleware->trustProxies(at: '*');
+
+    // Keep CSRF protection enabled
+    $middleware->validateCsrfTokens(except: [
+        'midtrans/notification',
+    ]);
+
+    $middleware->alias([
+        'admin' => \App\Http\Middleware\EnsureUserIsAdmin::class,
+        'player' => \App\Http\Middleware\EnsurePlayer::class,
+        'nonadmin' => \App\Http\Middleware\RedirectAdminsToDashboard::class,
+    ]);
+
+    $middleware->web(append: [
+        \App\Http\Middleware\HandleInertiaRequests::class,
+    ]);
+})
     ->withExceptions(function (Exceptions $exceptions): void {
         //
     })->create();
