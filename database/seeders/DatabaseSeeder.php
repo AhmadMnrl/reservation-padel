@@ -23,7 +23,12 @@ class DatabaseSeeder extends Seeder
         }
 
         User::updateOrCreate(['email' => 'admin@padel.space'], ['nama' => 'Padel Admin', 'password' => Hash::make('password'), 'role' => 'admin']);
-        User::updateOrCreate(['email' => 'player@padel.space'], ['nama' => 'Demo Player', 'password' => Hash::make('password'), 'role' => 'user']);
+        User::updateOrCreate(['email' => 'player@padel.space'], [
+            'nama' => 'Demo Player',
+            'password' => Hash::make('password'),
+            'role' => 'user',
+            'email_verified_at' => now(),
+        ]);
         foreach ([
             ['nama' => 'Lapangan A', 'harga_per_jam' => 150000, 'status' => 'aktif'],
             ['nama' => 'Lapangan B', 'harga_per_jam' => 175000, 'status' => 'aktif'],

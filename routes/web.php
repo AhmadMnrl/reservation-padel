@@ -4,6 +4,7 @@ use App\Http\Controllers\Admin\AdminController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BookingController;
 use App\Http\Controllers\CourtController;
+use App\Http\Controllers\EmailVerificationController;
 use App\Http\Controllers\PaymentWebhookController;
 use App\Http\Controllers\TransactionController;
 use App\Models\Lapangan;
@@ -27,6 +28,16 @@ Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->n
 Route::post('/midtrans/notification', PaymentWebhookController::class)->name('midtrans.notification');
 
 Route::middleware(['auth', 'player'])->group(function (): void {
+    Route::get('/email/verify', [EmailVerificationController::class, 'notice'])->name('verification.notice');
+    Route::get('/email/verify/{id}/{hash}', [EmailVerificationController::class, 'verify'])
+        ->middleware(['signed', 'throttle:6,1'])
+        ->name('verification.verify');
+    Route::post('/email/verification-notification', [EmailVerificationController::class, 'resend'])
+        ->middleware('throttle:6,1')
+        ->name('verification.send');
+});
+
+Route::middleware(['auth', 'player', 'verified'])->group(function (): void {
     Route::get('/dashboard', [TransactionController::class, 'dashboard'])->name('dashboard');
     Route::get('/booking', [BookingController::class, 'create'])->name('booking.create');
     Route::post('/booking', [BookingController::class, 'store'])->name('booking.store');

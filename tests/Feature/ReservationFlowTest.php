@@ -2,12 +2,14 @@
 
 namespace Tests\Feature;
 
-use App\Models\Lapangan;
+use App\Mail\ReservationCreatedMail;
 use App\Models\JadwalTutup;
+use App\Models\Lapangan;
 use App\Models\Reservasi;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
 class ReservationFlowTest extends TestCase
@@ -16,6 +18,7 @@ class ReservationFlowTest extends TestCase
 
     public function test_user_can_create_a_reservation_with_server_calculated_price(): void
     {
+        Mail::fake();
         $user = User::factory()->create();
         $court = Lapangan::create(['nama' => 'Court Test', 'harga_per_jam' => 150000, 'status' => 'aktif']);
         $date = now(config('app.timezone'))->addDay()->toDateString();
@@ -31,6 +34,7 @@ class ReservationFlowTest extends TestCase
         $this->assertDatabaseHas('reservasi', ['user_id' => $user->id, 'total_harga' => 300000, 'status' => 'pending_payment']);
         $this->assertDatabaseHas('pembayaran', ['amount' => 300000, 'status' => 'pending']);
         $this->assertSame($date, Reservasi::firstOrFail()->tanggal->toDateString());
+        Mail::assertQueued(ReservationCreatedMail::class);
     }
 
     public function test_booking_rejects_a_fractional_hourly_price(): void

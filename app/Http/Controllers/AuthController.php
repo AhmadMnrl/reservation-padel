@@ -2,13 +2,11 @@
 
 namespace App\Http\Controllers;
 
-use App\Mail\WelcomeMail;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Validation\Rules\Password;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -34,14 +32,14 @@ class AuthController extends Controller
     {
         $data = $request->validate([
             'nama' => ['required', 'string', 'max:120'],
-            'email' => ['required', 'email', 'max:255', 'unique:users,email'],
+            'email' => ['required', 'email:rfc', 'max:255', 'unique:users,email'],
             'password' => ['required', 'confirmed', Password::defaults()],
         ]);
         $user = User::create([...$data, 'password' => Hash::make($data['password']), 'role' => 'user']);
-        Mail::to($user)->queue(new WelcomeMail($user));
+        $user->sendEmailVerificationNotification();
         Auth::login($user);
         $request->session()->regenerate();
-        return redirect()->route('dashboard');
+        return redirect()->route('verification.notice');
     }
 
     public function logout(Request $request): RedirectResponse

@@ -87,7 +87,10 @@ flowchart LR
   nominal, dan waktu pembayaran.
 - Pembatalan reservasi yang belum dibayar.
 - Status pembayaran dan reservasi yang diperbarui melalui webhook.
-- Email welcome dan email pembayaran berhasil melalui queue.
+- Verifikasi alamat email sebelum akses fitur pemain; tautan verifikasi dikirim
+  melalui email dan dibatasi waktu.
+- Email sambutan setelah verifikasi, konfirmasi reservasi, dan pembayaran
+  berhasil diproses melalui queue.
 - Dashboard berisi reservasi mendatang dan total jam bermain yang telah selesai.
 
 ### Admin
@@ -510,11 +513,46 @@ dan kecocokan gross amount.
 
 ## 13. Email
 
-Email menggunakan queue. SMTP Gmail dapat dipakai untuk development dengan
-App Password. `MAIL_FROM_NAME` menggunakan `MILL PADEL`, sedangkan alamat
-pengirim harus menggunakan alamat yang diizinkan provider SMTP.
+Alamat email saat registrasi diverifikasi dengan tautan bertanda tangan.
+Pengecekan format saja tidak membuktikan inbox dimiliki pengguna; email yang
+belum diverifikasi tidak dapat membuka dashboard pemain, membuat booking,
+atau mengakses transaksi.
+Pengguna lama dengan `email_verified_at` kosong juga perlu login, lalu meminta
+tautan verifikasi ulang dari halaman verifikasi.
 
-Contoh konfigurasi:
+Email sambutan, konfirmasi reservasi, dan pembayaran berhasil menggunakan
+queue. `.env.example` sengaja memakai `MAIL_MAILER=log` untuk development,
+sehingga email hanya masuk ke log dan **tidak dikirim ke inbox**. Untuk
+production, isi konfigurasi provider SMTP/email pada environment hosting:
+
+```env
+MAIL_MAILER=smtp
+MAIL_HOST=smtp.provider-anda
+MAIL_PORT=587
+MAIL_USERNAME=akun-smtp-anda
+MAIL_PASSWORD=password-atau-api-key-smtp
+MAIL_ENCRYPTION=tls
+MAIL_FROM_ADDRESS=alamat-terverifikasi@domain-anda
+MAIL_FROM_NAME="MILL PADEL"
+```
+
+Jangan commit kredensial tersebut. Alamat pengirim harus diverifikasi oleh
+provider SMTP. Email verifikasi dikirim saat registrasi; email sambutan,
+konfirmasi booking, dan pembayaran berhasil diproses oleh queue worker.
+Dengan `QUEUE_CONNECTION=database`, worker harus berjalan terus-menerus agar
+email antrean terkirim:
+
+```powershell
+php artisan queue:work --sleep=3 --tries=3 --timeout=60
+```
+
+Pada Railway, jalankan queue worker sebagai service terpisah dengan kode dan
+environment yang sama, lalu redeploy/restart keduanya setelah mengubah
+environment agar konfigurasi terbaru digunakan. Periksa log aplikasi untuk
+kesalahan SMTP, dan periksa `jobs`/`failed_jobs` bila email antrean belum
+diproses.
+
+Contoh konfigurasi untuk development dengan Gmail App Password:
 
 ```env
 MAIL_MAILER=smtp
@@ -612,11 +650,10 @@ Admin  : admin@padel.space / password
 Pemain : player@padel.space / password
 ```
 
-Seeder juga membuat tiga record lapangan demo. Nama lapangan demo ketiga saat
-ini tampak berisi teks perintah yang tidak sesuai, sehingga koreksi
-`DatabaseSeeder` sebelum data seeder dipakai untuk demo formal. Data fixture
-tersebut bukan data bisnis produksi. Kredensial di atas hanya untuk development
-dan harus diganti atau dihapus sebelum deployment.
+Seeder juga membuat tiga record lapangan demo. Data fixture tersebut hanya
+untuk development; seeder melewati pembuatan data demo pada environment
+production. Kredensial di atas hanya untuk development dan harus diganti atau
+dihapus sebelum deployment.
 
 ## 16. Testing dan verifikasi
 
@@ -641,6 +678,8 @@ Pengujian feature yang tersedia mencakup:
 - Jadwal tutup global dan pencegahan booking pada hari tutup.
 - Status pembayaran.
 - Dashboard metric.
+- Registrasi, verifikasi tautan email, resend verifikasi, dan email sambutan.
+- Pengiriman email konfirmasi booking melalui queue.
 
 Test otomatis menggunakan SQLite agar cepat. Validasi concurrency produksi
 tetap harus dilakukan pada MySQL/MariaDB karena perilaku row locking SQLite
@@ -713,7 +752,7 @@ ke API Midtrans yang dicocokkan dengan reservasi lokal.
 app/
   Http/Controllers/       Controller HTTP untuk pemain, admin, auth, webhook
   Http/Middleware/        Pembatasan role dan data Inertia bersama
-  Mail/                   Email sambutan dan pembayaran berhasil
+  Mail/                   Email verifikasi, sambutan, reservasi, dan pembayaran
   Models/                 Model Eloquent dan relasi data
   Services/Booking/       Validasi ketersediaan dan pembuatan reservasi
   Services/Payment/       Midtrans dan pembaruan status pembayaran
@@ -779,7 +818,7 @@ mencakup wawancara, survei, atau pengujian usability.
 
 | ID | Skenario | Hasil yang diharapkan |
 |---|---|---|
-| TC-01 | Pemain mendaftar dengan email valid dan unik | Akun dibuat, sesi login aktif, email sambutan masuk antrean |
+| TC-01 | Pemain mendaftar dengan email valid dan unik | Akun dibuat belum terverifikasi, notifikasi verifikasi dikirim, pemain diarahkan ke halaman verifikasi |
 | TC-02 | Login dengan kredensial tidak valid | Login ditolak dengan pesan kesalahan |
 | TC-03 | Pemain memesan slot kosong | Reservasi dan pembayaran pending tersimpan, harga dihitung server |
 | TC-04 | Pemain mencoba slot yang overlap | Booking ditolak dan reservasi kedua tidak tersimpan |
@@ -791,6 +830,9 @@ mencakup wawancara, survei, atau pengujian usability.
 | TC-10 | Pengguna membuka transaksi milik pengguna lain | Akses ditolak |
 | TC-11 | Admin menutup tanggal yang memiliki booking aktif | Tanggal tidak ditutup dan konflik dilaporkan |
 | TC-12 | Scheduler memproses reservasi lewat waktu | Pending yang kedaluwarsa menjadi expired; reservasi disetujui yang selesai menjadi selesai |
+| TC-13 | Pemain belum memverifikasi email membuka booking | Pemain diarahkan ke halaman verifikasi dan booking tidak dibuat |
+| TC-14 | Pemain membuka tautan verifikasi bertanda tangan yang valid | Email ditandai terverifikasi dan email sambutan masuk antrean |
+| TC-15 | Pemain berhasil membuat reservasi | Email konfirmasi reservasi masuk antrean |
 
 Tabel tersebut merupakan **skenario yang bisa diuji**, bukan hasil uji.
 Masukkan hasil aktual (berhasil/gagal), tanggal, versi aplikasi, konfigurasi,
