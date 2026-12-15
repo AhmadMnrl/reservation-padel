@@ -59,7 +59,7 @@ class AdminController extends Controller
 
         return $request->validate([
             'nama' => ['bail', 'required', 'string', 'max:120', $uniqueName],
-            'harga_per_jam' => ['bail', 'required', 'integer', 'min:0', 'max:9999999999],
+            'harga_per_jam' => ['bail', 'required', 'integer', 'min:0', 'max:9999999999'],
             'status' => ['required', Rule::in(['aktif', 'nonaktif'])],
         ], [
             'nama.required' => 'Nama lapangan wajib diisi.',
