@@ -20,6 +20,48 @@ class RoleAccessTest extends TestCase
             ->assertRedirect(route('admin.dashboard'));
     }
 
+    public function test_authenticated_dashboards_are_not_cached_by_the_browser(): void
+    {
+        $player = User::factory()->create();
+        $admin = User::factory()->create(['role' => 'admin']);
+
+        $this->actingAs($player)->get('/dashboard')
+            ->assertOk()
+            ->assertHeader('Cache-Control', 'private, no-store');
+
+        $this->actingAs($admin)->get('/admin/dashboard')
+            ->assertOk()
+            ->assertHeader('Cache-Control', 'private, no-store');
+    }
+
+    public function test_logout_clears_inertia_history_and_protected_dashboards_require_login_again(): void
+    {
+        $player = User::factory()->create();
+
+        $this->actingAs($player)->post('/logout')
+            ->assertRedirect(route('home'));
+
+        $this->withHeaders(['X-Inertia' => 'true'])->get('/')
+            ->assertOk()
+            ->assertJsonPath('clearHistory', true);
+
+        $this->get('/dashboard')->assertRedirect(route('login'));
+    }
+
+    public function test_admin_logout_clears_inertia_history_and_protects_admin_dashboard(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+
+        $this->actingAs($admin)->post('/logout')
+            ->assertRedirect(route('home'));
+
+        $this->withHeaders(['X-Inertia' => 'true'])->get('/')
+            ->assertOk()
+            ->assertJsonPath('clearHistory', true);
+
+        $this->get('/admin/dashboard')->assertRedirect(route('login'));
+    }
+
     public function test_admin_cannot_create_player_reservations(): void
     {
         $admin = User::factory()->create(['role' => 'admin']);
