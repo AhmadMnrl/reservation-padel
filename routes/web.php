@@ -27,7 +27,12 @@ Route::middleware('guest')->group(function (): void {
 Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
 Route::post('/midtrans/notification', PaymentWebhookController::class)->name('midtrans.notification');
 
-Route::middleware(['auth', 'player', 'cache.headers:no_store;private'])->group(function (): void {
+Route::middleware([
+    'auth',
+    'player',
+    'cache.headers:no_store;private',
+    \Inertia\EncryptHistoryMiddleware::class,
+])->group(function (): void {
     Route::get('/email/verify', [EmailVerificationController::class, 'notice'])->name('verification.notice');
     Route::get('/email/verify/{id}/{hash}', [EmailVerificationController::class, 'verify'])
         ->middleware(['signed', 'throttle:6,1'])
@@ -37,7 +42,13 @@ Route::middleware(['auth', 'player', 'cache.headers:no_store;private'])->group(f
         ->name('verification.send');
 });
 
-Route::middleware(['auth', 'player', 'verified', 'cache.headers:no_store;private'])->group(function (): void {
+Route::middleware([
+    'auth',
+    'player',
+    'verified',
+    'cache.headers:no_store;private',
+    \Inertia\EncryptHistoryMiddleware::class,
+])->group(function (): void {
     Route::get('/dashboard', [TransactionController::class, 'dashboard'])->name('dashboard');
     Route::get('/booking', [BookingController::class, 'create'])->name('booking.create');
     Route::post('/booking', [BookingController::class, 'store'])->name('booking.store');
@@ -50,7 +61,12 @@ Route::middleware(['auth', 'player', 'verified', 'cache.headers:no_store;private
     Route::post('/reservations/{reservasi}/cancel', [BookingController::class, 'cancel'])->name('reservations.cancel');
 });
 
-Route::prefix('admin')->middleware(['auth', 'admin', 'cache.headers:no_store;private'])->group(function (): void {
+Route::prefix('admin')->middleware([
+    'auth',
+    'admin',
+    'cache.headers:no_store;private',
+    \Inertia\EncryptHistoryMiddleware::class,
+])->group(function (): void {
     Route::get('/dashboard', [AdminController::class, 'dashboard'])->name('admin.dashboard');
     Route::get('/courts', [AdminController::class, 'courts'])->name('admin.courts');
     Route::post('/courts', [AdminController::class, 'storeCourt'])->name('admin.courts.store');

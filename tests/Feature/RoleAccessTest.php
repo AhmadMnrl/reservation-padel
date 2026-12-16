@@ -25,13 +25,15 @@ class RoleAccessTest extends TestCase
         $player = User::factory()->create();
         $admin = User::factory()->create(['role' => 'admin']);
 
-        $this->actingAs($player)->get('/dashboard')
+        $this->actingAs($player)->get('/dashboard', ['X-Inertia' => 'true'])
             ->assertOk()
-            ->assertHeader('Cache-Control', 'private, no-store');
+            ->assertHeader('Cache-Control', 'private, no-store')
+            ->assertJsonPath('encryptHistory', true);
 
-        $this->actingAs($admin)->get('/admin/dashboard')
+        $this->actingAs($admin)->get('/admin/dashboard', ['X-Inertia' => 'true'])
             ->assertOk()
-            ->assertHeader('Cache-Control', 'private, no-store');
+            ->assertHeader('Cache-Control', 'private, no-store')
+            ->assertJsonPath('encryptHistory', true);
     }
 
     public function test_logout_clears_inertia_history_and_protected_dashboards_require_login_again(): void
